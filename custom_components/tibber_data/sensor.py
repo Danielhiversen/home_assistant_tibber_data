@@ -3,21 +3,27 @@ import datetime
 import logging
 
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import CONF_PASSWORD
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
-from .const import DOMAIN, SENSORS, TIBBER_APP_SENSORS
+from .const import SENSORS, TIBBER_APP_SENSORS
 
 _LOGGER = logging.getLogger(__name__)
 
 
-async def async_setup_platform(hass: HomeAssistant, _, async_add_entities, config):
-    """Set up the Tibber sensor."""
-
-    dev = []
-    for home in hass.data["tibber"].get_homes(only_active=True):
-        coordinator = hass.data[DOMAIN]["coordinator"][home.home_id]
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    async_add_entities: AddEntitiesCallback,
+) -> None:
+    """Set up Tibber sensors from a config entry."""
+    dev: list[TibberDataSensor] = []
+    for coordinator in entry.runtime_data.coordinators.values():
+        home = coordinator.tibber_home
         for entity_description in SENSORS:
             if (
                 entity_description.key in ("daily_cost_with_subsidy",)
@@ -41,23 +47,19 @@ async def async_setup_platform(hass: HomeAssistant, _, async_add_entities, confi
 
             dev.append(TibberDataSensor(coordinator, entity_description))
 
-        if config.get("password"):
-            for entity_description in TIBBER_APP_SENSORS:
-                dev.append(  # noqa: PERF401
-                    TibberDataSensor(coordinator, entity_description)
-                )
-            for (
-                chargers_entity_descriptions
-            ) in coordinator.chargers_entity_descriptions:
-                dev.append(  # noqa: PERF401
-                    TibberDataSensor(coordinator, chargers_entity_descriptions)
-                )
-            for (
-                offline_ev_entity_descriptions
-            ) in coordinator.offline_ev_entity_descriptions:
-                dev.append(  # noqa: PERF401
-                    TibberDataSensor(coordinator, offline_ev_entity_descriptions)
-                )
+        if entry.data.get(CONF_PASSWORD):
+            dev.extend(
+                TibberDataSensor(coordinator, description)
+                for description in TIBBER_APP_SENSORS
+            )
+            dev.extend(
+                TibberDataSensor(coordinator, description)
+                for description in coordinator.chargers_entity_descriptions
+            )
+            dev.extend(
+                TibberDataSensor(coordinator, description)
+                for description in coordinator.offline_ev_entity_descriptions
+            )
 
     async_add_entities(dev)
 
