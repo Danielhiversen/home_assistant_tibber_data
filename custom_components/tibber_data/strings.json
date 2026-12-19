@@ -1,0 +1,17 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Tibber data",
+        "description": "Optional credentials for additional Tibber app data (chargers, offline vehicles). Configure the core Tibber integration with OAuth first.",
+        "data": {
+          "email": "E-mail",
+          "password": "Password"
+        }
+      }
+    },
+    "abort": {
+      "already_configured": "Tibber data is already configured"
+    }
+  }
+}

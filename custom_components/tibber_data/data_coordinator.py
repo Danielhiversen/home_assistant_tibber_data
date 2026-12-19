@@ -4,7 +4,6 @@ import datetime
 import logging
 from random import randrange
 
-import aiohttp
 import tibber
 from homeassistant.components.sensor import (
     SensorDeviceClass,
@@ -12,10 +11,10 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.const import PERCENTAGE, UnitOfElectricCurrent, UnitOfEnergy
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 
-from .const import DOMAIN
 from .consumption_data import Consumption
 from .tibber_api import (
     get_historic_data,
@@ -33,7 +32,14 @@ _LOGGER = logging.getLogger(__name__)
 class TibberDataCoordinator(DataUpdateCoordinator):
     """Handle Tibber data."""
 
-    def __init__(self, hass, tibber_home: tibber.TibberHome, email: str, password: str):
+    def __init__(
+        self,
+        hass,
+        tibber_home: tibber.TibberHome,
+        tibber_connection: tibber.Tibber,
+        email: str,
+        password: str,
+    ):
         """Initialize the data handler."""
         super().__init__(
             hass,
@@ -42,6 +48,7 @@ class TibberDataCoordinator(DataUpdateCoordinator):
             update_interval=datetime.timedelta(seconds=15),
         )
         self.tibber_home: tibber.TibberHome = tibber_home
+        self.tibber_connection = tibber_connection
         tibber_home._timeout = 30  # noqa: SLF001
         self.email = email
         self._password = password
@@ -50,7 +57,7 @@ class TibberDataCoordinator(DataUpdateCoordinator):
         self._offline_evs: list[dict] = []
         self._month_consumption: set[Consumption] = set()
 
-        self._session = aiohttp.ClientSession()
+        self._session = async_get_clientsession(hass)
         self.charger_name = {}
 
         _next_update = dt_util.now() - datetime.timedelta(minutes=1)
@@ -97,7 +104,6 @@ class TibberDataCoordinator(DataUpdateCoordinator):
                 tasks.append(_update(data, func))
         await asyncio.gather(*tasks)
         data["token"] = self._token
-        self.hass.data[DOMAIN][self.tibber_home.home_id] = data
         return data
 
     async def _get_data_tibber(self, data, now):
@@ -270,7 +276,7 @@ class TibberDataCoordinator(DataUpdateCoordinator):
         """Get production data from Tibber."""
         # pylint: disable=too-many-locals, too-many-branches, too-many-statements
         prod_data = await get_historic_production_data(
-            self.tibber_home, self.hass.data["tibber"]
+            self.tibber_home, self.tibber_connection
         )
 
         production_yesterday_available = False
@@ -313,7 +319,7 @@ class TibberDataCoordinator(DataUpdateCoordinator):
     async def _get_data(self, data, now):
         """Get data from Tibber."""
         # pylint: disable=too-many-locals, too-many-branches, too-many-statements
-        cons_data = await get_historic_data(self.tibber_home, self.hass.data["tibber"])
+        cons_data = await get_historic_data(self.tibber_home, self.tibber_connection)
 
         consumption_yesterday_available = False
         consumption_prev_hour_available = False
@@ -373,7 +379,16 @@ class TibberDataCoordinator(DataUpdateCoordinator):
         else:
             next_update = now + datetime.timedelta(minutes=15)
 
-        await self.tibber_home.update_price_info()
+        # pyTibber removed ``TibberHome.update_price_info`` in favour of
+        # ``update_info_and_price_info`` (core Tibber uses the latter). Only
+        # fetch prices here when they are still missing, to avoid extra API
+        # calls against the core coordinator's own polling. See #105/#106.
+        if hasattr(self.tibber_home, "update_info_and_price_info"):
+            if not self.tibber_home.price_total:
+                await self.tibber_home.update_info_and_price_info()
+        elif hasattr(self.tibber_home, "update_price_info"):
+            await self.tibber_home.update_price_info()
+
         prices_tomorrow_available = False
         for key, price in self.tibber_home.price_total.items():
             date = dt_util.parse_datetime(key)
@@ -387,9 +402,6 @@ class TibberDataCoordinator(DataUpdateCoordinator):
         for _cons in cons_data_sorted:
             _LOGGER.debug("Cons: %s", _cons)
 
-        self.hass.data[DOMAIN][
-            f"month_consumption_{self.tibber_home.home_id}"
-        ] = month_consumption
         self._month_consumption = month_consumption
 
         if prices_tomorrow_available:
@@ -560,5 +572,7 @@ class TibberDataCoordinator(DataUpdateCoordinator):
 
 def calculate_subsidy(price):
     """Calculate subsidy. Norway."""
+    if price is None:
+        return 0.0
     vat_factor = 1.25
     return max(0, 0.9 * (price - 0.73 * vat_factor))

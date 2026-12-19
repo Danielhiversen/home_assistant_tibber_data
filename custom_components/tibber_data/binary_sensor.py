@@ -5,22 +5,27 @@ from homeassistant.components.binary_sensor import (
     BinarySensorEntity,
     BinarySensorEntityDescription,
 )
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import CONF_PASSWORD
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import DOMAIN
 from .data_coordinator import TibberDataCoordinator
 
 _LOGGER = logging.getLogger(__name__)
 
 
-async def async_setup_platform(hass: HomeAssistant, _, async_add_entities, config):
-    """Set up the Tibber binary sensor."""
-    if not config.get("password"):
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    async_add_entities: AddEntitiesCallback,
+) -> None:
+    """Set up Tibber binary sensors from a config entry."""
+    if not entry.data.get(CONF_PASSWORD):
         return
     dev = []
-    for home in hass.data["tibber"].get_homes(only_active=True):
-        coordinator = hass.data[DOMAIN]["coordinator"][home.home_id]
+    for coordinator in entry.runtime_data.coordinators.values():
         for charger in coordinator.chargers:
             dev.append(
                 TibberDataBinarySensor(
